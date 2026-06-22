@@ -89,6 +89,23 @@ export interface ToWorker {
 export interface FromWorker {
 	// Sent back to the main thread regularly to update the UI
 	timeline?: Timeline
+
+	// QoE instrumentation: video render/decode counters sampled in the worker.
+	// The main thread (Player) re-emits these as a "stats" event so the page's
+	// MetricsCollector can derive stall, frame-drop rate, and startup for the
+	// WebCodecs/canvas player (which has no <video>/SourceBuffer to observe).
+	videoStats?: VideoStats
+}
+
+export interface VideoStats {
+	framesDecoded: number // frames emitted by VideoDecoder
+	framesRendered: number // frames actually painted to the canvas
+	framesDropped: number // decoder errors + frames skipped before decode
+	lastRenderWall: number // Date.now() of the last drawImage (0 if none yet)
+	firstRenderWall: number // Date.now() of the first painted frame (0 if none)
+	lastFrameTimestamp: number // presentation timestamp of last painted frame (media time)
+	decodeQueueSize: number // VideoDecoder backlog
+	wall: number // Date.now() when this sample was taken
 }
 
 /*

@@ -30,6 +30,14 @@ export class Renderer {
 	#paused: boolean
 	#hasSentWaitingForKeyFrameEvent: boolean = false
 
+	// ── QoE instrumentation counters (sampled to the main thread via videoStats) ──
+	#framesDecoded = 0
+	#framesRendered = 0
+	#framesDropped = 0
+	#lastRenderWall = 0
+	#firstRenderWall = 0
+	#lastFrameTimestamp = 0
+
 	constructor(config: Message.ConfigVideo, timeline: Component) {
 		this.#canvas = config.canvas
 		this.#timeline = timeline
@@ -41,6 +49,28 @@ export class Renderer {
 		})
 
 		this.#run().catch(console.error)
+		this.#startStatsLoop()
+	}
+
+	// Post render/decode counters to the main thread every 250ms. The page's
+	// MetricsCollector derives stall (gap in lastRenderWall), frame-drop rate,
+	// and startup (firstRenderWall) from these — none of which are observable
+	// for a WebCodecs/canvas player from outside moq-js.
+	#startStatsLoop() {
+		const post = () => {
+			const stats: Message.VideoStats = {
+				framesDecoded: this.#framesDecoded,
+				framesRendered: this.#framesRendered,
+				framesDropped: this.#framesDropped,
+				lastRenderWall: this.#lastRenderWall,
+				firstRenderWall: this.#firstRenderWall,
+				lastFrameTimestamp: this.#lastFrameTimestamp,
+				decodeQueueSize: this.#decoder ? this.#decoder.decodeQueueSize : 0,
+				wall: Date.now(),
+			}
+			self.postMessage({ videoStats: stats } as Message.FromWorker)
+		}
+		self.setInterval(post, 250)
 	}
 
 	pause() {
@@ -70,6 +100,14 @@ export class Renderer {
 				if (!ctx) throw new Error("failed to get canvas context")
 
 				ctx.drawImage(frame, 0, 0, frame.displayWidth, frame.displayHeight) // TODO respect aspect ratio
+
+				// QoE: record presentation. A growing gap to Date.now() ⇒ stall.
+				const now = Date.now()
+				if (this.#firstRenderWall === 0) this.#firstRenderWall = now
+				this.#lastRenderWall = now
+				this.#lastFrameTimestamp = frame.timestamp
+				this.#framesRendered++
+
 				frame.close()
 			})
 		}
@@ -78,15 +116,20 @@ export class Renderer {
 	#start(controller: TransformStreamDefaultController<VideoFrame>) {
 		this.#decoder = new VideoDecoder({
 			output: (frame: VideoFrame) => {
+				this.#framesDecoded++
 				controller.enqueue(frame)
 			},
-			error: console.error,
+			error: (err) => {
+				this.#framesDropped++
+				console.error(err)
+			},
 		})
 	}
 
 	#transform(frame: Frame) {
 		if (this.#decoder.state === "closed" || this.#paused) {
 			console.warn("Decoder is closed or paused. Skipping frame.")
+			this.#framesDropped++
 			return
 		}
 

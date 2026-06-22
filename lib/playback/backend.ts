@@ -116,6 +116,12 @@ export default class Backend {
 		const msg = e.data
 		if (msg === "waitingforkeyframe") {
 			this.#eventTarget.dispatchEvent(new Event("waitingforkeyframe"))
+		} else if (msg && (msg as Message.FromWorker).videoStats) {
+			// QoE instrumentation: forward worker render/decode counters to the
+			// Player as a "stats" event (re-dispatched by <video-moq>).
+			this.#eventTarget.dispatchEvent(
+				new CustomEvent("stats", { detail: (msg as Message.FromWorker).videoStats }),
+			)
 		}
 	}
 }

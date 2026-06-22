@@ -1,4 +1,5 @@
 import Player from "../playback/index"
+import type { VideoStats } from "../playback/worker/message"
 import { FULLSCREEN_BUTTON, PICTURE_IN_PICTURE_BUTTON, VOLUME_CONTROL } from "./control-buttons"
 import { ENTER_PIP_SVG, EXIT_PIP_SVG, PAUSE_SVG, PLAY_SVG } from "./icons"
 
@@ -111,6 +112,11 @@ export class VideoMoq extends HTMLElement {
 	*/
 	public error: Error | null = null
 
+	// QoE instrumentation: latest render/decode counters from the worker.
+	// Updated on every "stats" event; also readable by polling for collectors
+	// that attach after the element is created.
+	public videoStats: VideoStats | null = null
+
 	constructor() {
 		super()
 
@@ -190,6 +196,11 @@ export class VideoMoq extends HTMLElement {
 			this.dispatchEvent(event)
 		})
 		this.player.addEventListener("error", (e) => this.dispatchEvent(new CustomEvent("error", { detail: e })))
+		// QoE instrumentation: surface the worker's render/decode counters.
+		this.player.addEventListener("stats", (e) => {
+			this.videoStats = (e as CustomEvent).detail
+			this.dispatchEvent(new CustomEvent("stats", { detail: this.videoStats }))
+		})
 
 		if (!this.player.isPaused() && this.#playButton) {
 			this.#playButton.innerHTML = PAUSE_SVG
