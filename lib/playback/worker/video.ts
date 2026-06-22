@@ -66,6 +66,8 @@ export class Renderer {
 				firstRenderWall: this.#firstRenderWall,
 				lastFrameTimestamp: this.#lastFrameTimestamp,
 				decodeQueueSize: this.#decoder ? this.#decoder.decodeQueueSize : 0,
+				lastPrftMs: (self as unknown as { __lastVideoPrftMs?: number }).__lastVideoPrftMs ?? 0,
+				lastPrftWall: (self as unknown as { __lastVideoPrftWall?: number }).__lastVideoPrftWall ?? 0,
 				wall: Date.now(),
 			}
 			self.postMessage({ videoStats: stats } as Message.FromWorker)

@@ -105,6 +105,8 @@ export interface VideoStats {
 	firstRenderWall: number // Date.now() of the first painted frame (0 if none)
 	lastFrameTimestamp: number // presentation timestamp of last painted frame (media time)
 	decodeQueueSize: number // VideoDecoder backlog
+	lastPrftMs: number // capture wall-clock (Unix ms) from the latest video PRFT box (0 if none)
+	lastPrftWall: number // local arrival wall-clock (Date.now) when that PRFT fragment was read (0 if none)
 	wall: number // Date.now() when this sample was taken
 }
 

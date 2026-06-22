@@ -9,6 +9,34 @@ import { asError } from "../../common/error"
 import { Deferred } from "../../common/async"
 import { SubgroupReader, Reader } from "../../transport/objects"
 
+// QoE: extract the capture wall-clock from a PRFT box (ISO 14496-12 §8.16.5)
+// inside a CMAF fragment. The relay's moq-pub fork writes one prft per
+// fragment; reading it here (where the full payload is assembled) is reliable,
+// unlike scanning raw WebTransport stream reads on the main thread. Returns the
+// NTP timestamp as Unix ms, or null if no prft box is present.
+const NTP_EPOCH_MS = 2_208_988_800_000
+function scanPrftNtpMs(u8: Uint8Array): number | null {
+	const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength)
+	let off = 0
+	while (off + 8 <= u8.byteLength) {
+		let size = dv.getUint32(off)
+		const isPrft = u8[off + 4] === 0x70 && u8[off + 5] === 0x72 && u8[off + 6] === 0x66 && u8[off + 7] === 0x74
+		if (size === 1) {
+			if (off + 16 > u8.byteLength) break
+			size = Number(dv.getBigUint64(off + 8))
+		}
+		if (isPrft && off + 24 <= u8.byteLength) {
+			const sec = dv.getUint32(off + 16) >>> 0
+			const frac = dv.getUint32(off + 20) >>> 0
+			const ms = sec * 1000 + (frac / 0x1_0000_0000) * 1000 - NTP_EPOCH_MS
+			return ms > 0 ? ms : null
+		}
+		if (size < 8) break
+		off += size
+	}
+	return null
+}
+
 class Worker {
 	// Timeline receives samples, buffering them and choosing the timestamp to render.
 	#timeline = new Timeline()
@@ -94,6 +122,17 @@ class Worker {
 
 			if (!(chunk.payload instanceof Uint8Array)) {
 				throw new Error(`invalid payload: ${chunk.payload}`)
+			}
+
+			// QoE: capture the latest video PRFT (capture wall-clock) for E2E latency.
+			// Stored on the worker global so the video Renderer can report it in videoStats.
+			if (msg.kind === "video") {
+				const prft = scanPrftNtpMs(chunk.payload)
+				if (prft !== null) {
+					const g = self as unknown as { __lastVideoPrftMs?: number; __lastVideoPrftWall?: number }
+					g.__lastVideoPrftMs = prft // capture wall-clock (Unix ms)
+					g.__lastVideoPrftWall = Date.now() // local arrival wall-clock
+				}
 			}
 
 			const frames = container.decode(chunk.payload)
